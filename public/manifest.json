@@ -1,0 +1,17 @@
+{
+  "name": "Calculadora de Viajes",
+  "short_name": "Viajes Calc",
+  "description": "Calculá el precio de viajes privados y tu ganancia neta tipo Uber, DiDi y Cabify.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "/icon.svg?v=2",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

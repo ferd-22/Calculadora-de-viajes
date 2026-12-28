@@ -1,0 +1,23 @@
+{
+  "name": "calculadora-de-viajes",
+  "version": "1.0.0",
+  "description": "Calculadora de precio, costos y ganancia para viajes privados tipo Uber, DiDi y Cabify",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2"
+  }
+}

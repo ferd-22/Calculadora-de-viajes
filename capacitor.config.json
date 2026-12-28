@@ -1,0 +1,13 @@
+{
+  "appId": "com.calculadoraviajes.app",
+  "appName": "Calculadora de Viajes",
+  "webDir": "public",
+  "server": {
+    "url": "https://calculadora-de-viajes-production.up.railway.app",
+    "cleartext": false
+  },
+  "android": {
+    "backgroundColor": "#090e1a",
+    "allowMixedContent": false
+  }
+}
