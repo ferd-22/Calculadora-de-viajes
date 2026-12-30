@@ -2,10 +2,13 @@ package com.calculadoraviajes.app;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Window;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -14,6 +17,15 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // Match Android status bar and navigation bar with app dark background (#090e1a)
+        Window window = getWindow();
+        int barColor = Color.parseColor("#090e1a");
+        window.setStatusBarColor(barColor);
+        window.setNavigationBarColor(barColor);
+        WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(window, window.getDecorView());
+        controller.setAppearanceLightStatusBars(false);
+        controller.setAppearanceLightNavigationBars(false);
 
         // Request notification permission on Android 13+ so the active trip notification shows reliably
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
