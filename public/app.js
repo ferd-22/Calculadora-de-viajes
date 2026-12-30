@@ -2646,9 +2646,12 @@
       }
     }
     $('gpsFollowBtn').classList.add('active');
-    startGpsWatch();
-    startMeterLoop();
-    requestWakeLock();
+    // Ensure map section is visible and open fullscreen navigation immediately on tap
+    const mapSection = $('mapSection');
+    if (mapSection) mapSection.classList.remove('hidden');
+    document.querySelectorAll('.seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mode === 'map');
+    });
     initMap();
     setMapFullscreen(true);
     if (map) {
@@ -2656,6 +2659,15 @@
     }
     renderMeterUI();
     updatePickHint();
+
+    // Start background GPS / timers safely after opening navigation view
+    try {
+      startGpsWatch();
+    } catch {
+      showToast('No se pudo iniciar el GPS');
+    }
+    startMeterLoop();
+    requestWakeLock();
     showToast(agreedFare > 0 ? `Viaje iniciado · Tarifa fija ${fmt(agreedFare)}` : 'Viaje iniciado · Modo navegación');
   });
 
