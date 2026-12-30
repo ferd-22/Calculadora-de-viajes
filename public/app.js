@@ -2469,7 +2469,74 @@
     }
   }
 
+  let nativeBgWatchId = null;
+
+  function getNativeBgGeo() {
+    return (
+      window.Capacitor &&
+      window.Capacitor.isNativePlatform &&
+      window.Capacitor.isNativePlatform() &&
+      window.Capacitor.Plugins &&
+      window.Capacitor.Plugins.BackgroundGeolocation
+    ) || null;
+  }
+
+  function handleGpsPosition(latitude, longitude, accuracy, speed, heading) {
+    meter.lastAccuracyM = accuracy;
+    meter.lastSpeedKmh = speed != null && Number.isFinite(speed) && speed >= 0 ? speed * 3.6 : meter.lastSpeedKmh;
+
+    // Ignore poor GPS readings to avoid phantom distance while stopped
+    if (accuracy && accuracy > 30) {
+      renderMeterUI();
+      return;
+    }
+
+    // Update heading-up angle from GPS heading, accumulated movement bearing, or planned route
+    if (heading != null && Number.isFinite(heading) && (speed == null || speed > 0.6)) {
+      setHeadingTarget(heading);
+      lastHeadingAnchor = { lat: latitude, lon: longitude };
+    } else {
+      if (!lastHeadingAnchor) {
+        lastHeadingAnchor = { lat: latitude, lon: longitude };
+        const routeBearing = getRouteInitialBearing(latitude, longitude);
+        if (routeBearing != null) setHeadingTarget(routeBearing);
+      } else {
+        const movedFromAnchor = haversineKm(lastHeadingAnchor.lat, lastHeadingAnchor.lon, latitude, longitude);
+        if (movedFromAnchor >= 0.01) {
+          setHeadingTarget(computeBearing(lastHeadingAnchor.lat, lastHeadingAnchor.lon, latitude, longitude));
+          lastHeadingAnchor = { lat: latitude, lon: longitude };
+        }
+      }
+    }
+
+    if (meter.status === 'running') {
+      const isStationary = speed != null && Number.isFinite(speed) && speed < 0.8; // < ~2.9 km/h
+      if (meter.track.length === 0) {
+        meter.track.push([longitude, latitude]);
+      } else if (!isStationary) {
+        const [prevLon, prevLat] = meter.track[meter.track.length - 1];
+        const stepKm = haversineKm(prevLat, prevLon, latitude, longitude);
+        // Ignore GPS jitter (< 15 meters) and impossible teleports (>= 2 km)
+        if (stepKm >= 0.015 && stepKm < 2.0) {
+          meter.distanceKm += stepKm;
+          meter.track.push([longitude, latitude]);
+        }
+      }
+      saveMeterState();
+    }
+    syncGpsMapOverlay(latitude, longitude);
+    renderMeterUI();
+  }
+
   function stopGpsWatch() {
+    if (nativeBgWatchId !== null) {
+      const bgGeo = getNativeBgGeo();
+      const idToRemove = nativeBgWatchId;
+      nativeBgWatchId = null;
+      if (bgGeo) {
+        bgGeo.removeWatcher({ id: idToRemove }).catch(() => {});
+      }
+    }
     if (meterWatchId !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(meterWatchId);
       meterWatchId = null;
@@ -2477,6 +2544,46 @@
   }
 
   function startGpsWatch() {
+    const bgGeo = getNativeBgGeo();
+    if (bgGeo) {
+      // Avoid recreating an already-active native foreground service watcher
+      if (nativeBgWatchId !== null) return true;
+      bgGeo
+        .addWatcher(
+          {
+            backgroundTitle: 'Viaje en curso',
+            backgroundMessage: 'Registrando el recorrido con GPS...',
+            requestPermissions: true,
+            stale: false,
+            distanceFilter: 10
+          },
+          (location, error) => {
+            if (error) {
+              if (error.code === 'NOT_AUTHORIZED') {
+                showToast('Activá el permiso de ubicación "Todo el tiempo" en Ajustes.');
+              }
+              return;
+            }
+            if (location) {
+              handleGpsPosition(
+                location.latitude,
+                location.longitude,
+                location.accuracy,
+                location.speed,
+                location.bearing
+              );
+            }
+          }
+        )
+        .then((id) => {
+          nativeBgWatchId = id;
+        })
+        .catch(() => {
+          showToast('No se pudo iniciar el GPS en segundo plano');
+        });
+      return true;
+    }
+
     if (!navigator.geolocation) {
       showToast('Tu navegador no soporta GPS');
       return false;
@@ -2485,50 +2592,7 @@
     meterWatchId = navigator.geolocation.watchPosition(
       (pos) => {
         const { latitude, longitude, accuracy, speed, heading } = pos.coords;
-        meter.lastAccuracyM = accuracy;
-        meter.lastSpeedKmh = speed != null && Number.isFinite(speed) && speed >= 0 ? speed * 3.6 : meter.lastSpeedKmh;
-
-        // Ignore poor GPS readings to avoid phantom distance while stopped
-        if (accuracy && accuracy > 30) {
-          renderMeterUI();
-          return;
-        }
-
-        // Update heading-up angle from GPS heading, accumulated movement bearing, or planned route
-        if (heading != null && Number.isFinite(heading) && (speed == null || speed > 0.6)) {
-          setHeadingTarget(heading);
-          lastHeadingAnchor = { lat: latitude, lon: longitude };
-        } else {
-          if (!lastHeadingAnchor) {
-            lastHeadingAnchor = { lat: latitude, lon: longitude };
-            const routeBearing = getRouteInitialBearing(latitude, longitude);
-            if (routeBearing != null) setHeadingTarget(routeBearing);
-          } else {
-            const movedFromAnchor = haversineKm(lastHeadingAnchor.lat, lastHeadingAnchor.lon, latitude, longitude);
-            if (movedFromAnchor >= 0.01) {
-              setHeadingTarget(computeBearing(lastHeadingAnchor.lat, lastHeadingAnchor.lon, latitude, longitude));
-              lastHeadingAnchor = { lat: latitude, lon: longitude };
-            }
-          }
-        }
-
-        if (meter.status === 'running') {
-          const isStationary = speed != null && Number.isFinite(speed) && speed < 0.8; // < ~2.9 km/h
-          if (meter.track.length === 0) {
-            meter.track.push([longitude, latitude]);
-          } else if (!isStationary) {
-            const [prevLon, prevLat] = meter.track[meter.track.length - 1];
-            const stepKm = haversineKm(prevLat, prevLon, latitude, longitude);
-            // Ignore GPS jitter (< 15 meters) and impossible teleports (>= 2 km)
-            if (stepKm >= 0.015 && stepKm < 2.0) {
-              meter.distanceKm += stepKm;
-              meter.track.push([longitude, latitude]);
-            }
-          }
-          saveMeterState();
-        }
-        syncGpsMapOverlay(latitude, longitude);
-        renderMeterUI();
+        handleGpsPosition(latitude, longitude, accuracy, speed, heading);
       },
       (err) => {
         if (err && err.code === 1) {
@@ -2547,7 +2611,7 @@
   }
 
   $('meterStartBtn').addEventListener('click', () => {
-    if (!navigator.geolocation) {
+    if (!getNativeBgGeo() && !navigator.geolocation) {
       showToast('Tu navegador no soporta GPS');
       return;
     }
