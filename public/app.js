@@ -1967,6 +1967,8 @@
       distanceKm: 0,
       driveMs: 0,
       waitMs: 0,
+      currentWaitMs: 0,
+      billableWaitMs: 0,
       lastTickAt: null,
       lastSpeedKmh: 0,
       lastAccuracyM: null,
@@ -2028,6 +2030,7 @@
       meter.driveMs += delta;
     } else if (meter.status === 'waiting') {
       meter.waitMs += delta;
+      meter.currentWaitMs = (meter.currentWaitMs || 0) + delta;
     }
   }
 
@@ -2167,7 +2170,7 @@
         } else {
           priceEl.textContent = 'En viaje';
         }
-        const timeStr = meter.status === 'waiting' ? `Espera ${formatMMSS(meter.waitMs)}` : formatMMSS(meter.driveMs);
+        const timeStr = meter.status === 'waiting' ? `Espera ${formatMMSS(meter.currentWaitMs || 0)}` : formatMMSS(meter.driveMs);
         $('navLiveMeta').textContent = `${meter.distanceKm.toFixed(2)} km · ${timeStr} · ${Math.round(meter.lastSpeedKmh || 0)} km/h`;
         navStatusPill.textContent = meter.status === 'waiting' ? 'En espera' : meter.agreedFare > 0 ? 'Tarifa fija' : 'En viaje';
         navStatusPill.classList.toggle('waiting', meter.status === 'waiting');
@@ -2354,10 +2357,19 @@
     renderWaitModal();
   });
 
-  const WAIT_GRACE_MS = 120000; // 2 minutes free grace period before charging wait time
+  const WAIT_GRACE_MS = 120000; // 2 minutes free grace period EACH time "Espera" is pressed
+
+  function commitCurrentWaitSession() {
+    const sessionBillable = Math.max(0, (meter.currentWaitMs || 0) - WAIT_GRACE_MS);
+    meter.billableWaitMs = (meter.billableWaitMs || 0) + sessionBillable;
+    meter.currentWaitMs = 0;
+  }
 
   function getBillableWaitMs() {
-    return Math.max(0, (meter.waitMs || 0) - WAIT_GRACE_MS);
+    const activeSessionBillable = meter.status === 'waiting'
+      ? Math.max(0, (meter.currentWaitMs || 0) - WAIT_GRACE_MS)
+      : 0;
+    return (meter.billableWaitMs || 0) + activeSessionBillable;
   }
 
   function renderWaitModal() {
@@ -2367,9 +2379,9 @@
     modal.classList.toggle('hidden', !shouldShow);
     if (!shouldShow) return;
 
-    const waitMs = meter.waitMs || 0;
-    const billableMs = getBillableWaitMs();
-    const inGrace = waitMs < WAIT_GRACE_MS;
+    const sessionWaitMs = meter.currentWaitMs || 0;
+    const totalBillableMs = getBillableWaitMs();
+    const inGrace = sessionWaitMs < WAIT_GRACE_MS;
 
     const clockEl = $('waitModalClock');
     const subEl = $('waitModalSub');
@@ -2377,27 +2389,31 @@
     const barEl = $('waitGraceBar');
     const chargeEl = $('waitModalCharge');
 
-    clockEl.textContent = formatMMSS(waitMs);
+    clockEl.textContent = formatMMSS(sessionWaitMs);
     clockEl.classList.toggle('billing', !inGrace);
     barEl.classList.toggle('billing', !inGrace);
-    chargeEl.classList.toggle('billing', !inGrace);
+    chargeEl.classList.toggle('billing', !inGrace && totalBillableMs > 0);
 
     if (inGrace) {
-      const remainingMs = WAIT_GRACE_MS - waitMs;
+      const remainingMs = WAIT_GRACE_MS - sessionWaitMs;
       const pct = Math.max(0, Math.min(100, (remainingMs / WAIT_GRACE_MS) * 100));
       barEl.style.width = `${pct}%`;
       badgeEl.textContent = 'Gracia: sin cargo';
       badgeEl.classList.remove('warn');
       subEl.textContent = `Tiempo de gracia restante: ${formatMMSS(remainingMs)}`;
-      chargeEl.textContent = 'Sin cargo adicional por espera';
+      if (totalBillableMs > 0) {
+        const prevCost = (totalBillableMs / 60000) * settings.waitRatePerMin;
+        chargeEl.textContent = `Sin cargo en esta pausa (acumulado: +${fmt(prevCost)})`;
+      } else {
+        chargeEl.textContent = 'Sin cargo adicional por espera';
+      }
     } else {
-      const billableMin = billableMs / 60000;
-      const extraCost = billableMin * settings.waitRatePerMin;
+      const extraCost = (totalBillableMs / 60000) * settings.waitRatePerMin;
       barEl.style.width = '100%';
       badgeEl.textContent = 'Cobrando espera';
       badgeEl.classList.add('warn');
-      subEl.textContent = `Tiempo facturable: ${formatMMSS(billableMs)} (después de 2:00 min)`;
-      chargeEl.textContent = `Recargo actual de espera: +${fmt(extraCost)}`;
+      subEl.textContent = `Facturable en esta pausa: ${formatMMSS(sessionWaitMs - WAIT_GRACE_MS)} (luego de 2:00 min)`;
+      chargeEl.textContent = `Recargo acumulado de espera: +${fmt(extraCost)}`;
     }
   }
 
@@ -2625,6 +2641,8 @@
       distanceKm: 0,
       driveMs: 0,
       waitMs: 0,
+      currentWaitMs: 0,
+      billableWaitMs: 0,
       lastTickAt: Date.now(),
       lastSpeedKmh: 0,
       lastAccuracyM: null,
@@ -2675,9 +2693,11 @@
     advanceMeterClock();
     if (meter.status === 'running') {
       meter.status = 'waiting';
+      meter.currentWaitMs = 0; // Fresh 2-min grace period each time "Espera" is pressed
       meter.lastSpeedKmh = 0;
-      showToast('Modo espera activado');
+      showToast('Modo espera activado · 2 min de gracia');
     } else if (meter.status === 'waiting') {
+      commitCurrentWaitSession();
       meter.status = 'running';
       showToast('Viaje reanudado');
     }
@@ -2730,6 +2750,9 @@
 
   async function finishMeterTrip() {
     advanceMeterClock();
+    if (meter.status === 'waiting') {
+      commitCurrentWaitSession();
+    }
     meter.status = 'finished';
     meter.lastTickAt = null;
     meter.lastSpeedKmh = 0;
