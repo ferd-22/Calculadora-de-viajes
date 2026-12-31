@@ -178,12 +178,12 @@
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_SETTINGS) || 'null');
       if (saved && CURRENCIES[saved.currency]) {
-        return { ...CURRENCIES[saved.currency].defaults, ...saved };
+        return { waitGraceMin: 2, ...CURRENCIES[saved.currency].defaults, ...saved };
       }
     } catch {
       // ignore
     }
-    return { currency: 'ARS', ...CURRENCIES.ARS.defaults };
+    return { currency: 'ARS', waitGraceMin: 2, ...CURRENCIES.ARS.defaults };
   }
 
   function saveSettings() {
@@ -305,7 +305,7 @@
 
   // ---------- Settings binding ----------
   const settingFields = [
-    'baseFare', 'ratePerKm', 'ratePerMin', 'waitRatePerMin', 'minFare',
+    'baseFare', 'ratePerKm', 'ratePerMin', 'waitRatePerMin', 'waitGraceMin', 'minFare',
     'roundingStep', 'fuelType', 'fuelPrice', 'fuelConsumption', 'wearPerKm'
   ];
 
@@ -326,7 +326,7 @@
   $('currencySelect').addEventListener('change', (e) => {
     const code = e.target.value;
     if (!CURRENCIES[code]) return;
-    settings = { currency: code, ...CURRENCIES[code].defaults };
+    settings = { currency: code, waitGraceMin: 2, ...CURRENCIES[code].defaults };
     saveSettings();
     populateSettingsUI();
     calculate();
@@ -354,7 +354,7 @@
 
   $('resetSettingsBtn').addEventListener('click', () => {
     const code = settings.currency;
-    settings = { currency: code, ...CURRENCIES[code].defaults };
+    settings = { currency: code, waitGraceMin: 2, ...CURRENCIES[code].defaults };
     saveSettings();
     populateSettingsUI();
     calculate();
@@ -2357,17 +2357,24 @@
     renderWaitModal();
   });
 
-  const WAIT_GRACE_MS = 120000; // 2 minutes free grace period EACH time "Espera" is pressed
+  function getWaitGraceMin() {
+    const v = Number(settings.waitGraceMin);
+    return Number.isFinite(v) && v >= 0 ? v : 2;
+  }
+
+  function getWaitGraceMs() {
+    return getWaitGraceMin() * 60000;
+  }
 
   function commitCurrentWaitSession() {
-    const sessionBillable = Math.max(0, (meter.currentWaitMs || 0) - WAIT_GRACE_MS);
+    const sessionBillable = Math.max(0, (meter.currentWaitMs || 0) - getWaitGraceMs());
     meter.billableWaitMs = (meter.billableWaitMs || 0) + sessionBillable;
     meter.currentWaitMs = 0;
   }
 
   function getBillableWaitMs() {
     const activeSessionBillable = meter.status === 'waiting'
-      ? Math.max(0, (meter.currentWaitMs || 0) - WAIT_GRACE_MS)
+      ? Math.max(0, (meter.currentWaitMs || 0) - getWaitGraceMs())
       : 0;
     return (meter.billableWaitMs || 0) + activeSessionBillable;
   }
@@ -2379,9 +2386,11 @@
     modal.classList.toggle('hidden', !shouldShow);
     if (!shouldShow) return;
 
+    const graceMs = getWaitGraceMs();
+    const graceMinLabel = formatMMSS(graceMs);
     const sessionWaitMs = meter.currentWaitMs || 0;
     const totalBillableMs = getBillableWaitMs();
-    const inGrace = sessionWaitMs < WAIT_GRACE_MS;
+    const inGrace = graceMs > 0 && sessionWaitMs < graceMs;
 
     const clockEl = $('waitModalClock');
     const subEl = $('waitModalSub');
@@ -2395,8 +2404,8 @@
     chargeEl.classList.toggle('billing', !inGrace && totalBillableMs > 0);
 
     if (inGrace) {
-      const remainingMs = WAIT_GRACE_MS - sessionWaitMs;
-      const pct = Math.max(0, Math.min(100, (remainingMs / WAIT_GRACE_MS) * 100));
+      const remainingMs = graceMs - sessionWaitMs;
+      const pct = Math.max(0, Math.min(100, (remainingMs / graceMs) * 100));
       barEl.style.width = `${pct}%`;
       badgeEl.textContent = 'Gracia: sin cargo';
       badgeEl.classList.remove('warn');
@@ -2412,7 +2421,9 @@
       barEl.style.width = '100%';
       badgeEl.textContent = 'Cobrando espera';
       badgeEl.classList.add('warn');
-      subEl.textContent = `Facturable en esta pausa: ${formatMMSS(sessionWaitMs - WAIT_GRACE_MS)} (luego de 2:00 min)`;
+      subEl.textContent = graceMs > 0
+        ? `Facturable en esta pausa: ${formatMMSS(sessionWaitMs - graceMs)} (luego de ${graceMinLabel} min)`
+        : `Facturable en esta pausa: ${formatMMSS(sessionWaitMs)}`;
       chargeEl.textContent = `Recargo acumulado de espera: +${fmt(extraCost)}`;
     }
   }
@@ -2693,9 +2704,10 @@
     advanceMeterClock();
     if (meter.status === 'running') {
       meter.status = 'waiting';
-      meter.currentWaitMs = 0; // Fresh 2-min grace period each time "Espera" is pressed
+      meter.currentWaitMs = 0; // Fresh grace period each time "Espera" is pressed
       meter.lastSpeedKmh = 0;
-      showToast('Modo espera activado · 2 min de gracia');
+      const gMin = getWaitGraceMin();
+      showToast(gMin > 0 ? `Modo espera activado · ${gMin} min de gracia` : 'Modo espera activado');
     } else if (meter.status === 'waiting') {
       commitCurrentWaitSession();
       meter.status = 'running';
